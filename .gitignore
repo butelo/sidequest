@@ -1,0 +1,12 @@
+node_modules
+dist
+.npm-cache
+.cargo-home
+.pw-browsers
+.PS_store
+.DS_Store
+shots
+
+# Tauri / Rust
+src-tauri/target
+src-tauri/gen/schemas

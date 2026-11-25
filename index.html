@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="%BASE_URL%icon.svg" type="image/svg+xml" />
+    <title>Sidequest</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <header class="topbar">
+        <button class="icon-button topbar-left-toggle" id="toggle-sidebar" type="button" aria-label="Toggle file browser" title="Toggle file browser (⌘B)">
+          <span class="icon" data-icon="panel-left"></span>
+        </button>
+
+        <button class="brand" id="brand" type="button" title="Sidequest">
+          <img class="brand-mark" src="%BASE_URL%icon.svg" alt="" width="26" height="26" />
+          <span class="brand-name">Sidequest</span>
+        </button>
+
+        <div class="workspace-pill" id="workspace-pill" hidden>
+          <span class="icon" data-icon="folder"></span>
+          <span class="workspace-name" id="workspace-name"></span>
+          <button class="icon-button tiny" id="refresh-workspace" type="button" aria-label="Rescan folder" title="Rescan folder">
+            <span class="icon" data-icon="refresh"></span>
+          </button>
+        </div>
+
+        <div class="topbar-spacer"></div>
+
+        <button class="button ghost topbar-open" id="open-folder" type="button">
+          <span class="icon" data-icon="folder-open"></span>
+          <span>Open folder</span>
+        </button>
+        <button class="icon-button" id="toggle-assistant" type="button" aria-label="Toggle assistant" title="Toggle assistant (⌘J)">
+          <span class="icon" data-icon="sparkles"></span>
+        </button>
+        <button class="icon-button" id="open-settings" type="button" aria-label="Assistant settings" title="Assistant settings (⌘,)">
+          <span class="icon" data-icon="settings"></span>
+        </button>
+      </header>
+
+      <main class="layout" id="layout">
+        <aside class="sidebar" id="sidebar" aria-label="File browser">
+          <div class="sidebar-head">
+            <div class="project-meta">
+              <span class="eyebrow">Project</span>
+              <strong id="project-name">No folder open</strong>
+              <span class="project-path" id="project-path">Choose a folder to begin</span>
+            </div>
+            <button class="icon-button tiny" id="sidebar-open" type="button" aria-label="Open folder" title="Open folder (⌘O)">
+              <span class="icon" data-icon="plus"></span>
+            </button>
+          </div>
+
+          <label class="search-field" for="file-search">
+            <span class="icon" data-icon="search"></span>
+            <input id="file-search" type="search" placeholder="Search files…" autocomplete="off" spellcheck="false" />
+            <kbd class="search-hint">/</kbd>
+          </label>
+
+          <div class="tree-scroll" id="tree-scroll">
+            <div class="tree" id="tree" role="tree" aria-label="Files"></div>
+            <div class="search-results" id="search-results" hidden></div>
+            <div class="sidebar-empty" id="sidebar-empty">
+              <p>No folder open.</p>
+              <button class="button small" id="sidebar-empty-open" type="button">Open a folder</button>
+            </div>
+          </div>
+
+          <div class="sidebar-foot">
+            <button class="ghost tiny-button" id="show-hidden" type="button" aria-pressed="false" title="Show dotfiles">
+              <span class="icon" data-icon="eye"></span>
+              <span>Hidden</span>
+            </button>
+            <span class="muted tiny" id="tree-count"></span>
+          </div>
+        </aside>
+
+        <div class="resizer resizer-left" id="resizer-left" role="separator" aria-orientation="vertical" aria-label="Resize file browser" tabindex="-1"></div>
+
+        <section class="viewer" id="viewer" aria-label="Document viewer">
+          <div class="viewer-head" id="viewer-head"></div>
+          <div class="viewer-stage" id="viewer-stage">
+            <div class="welcome" id="welcome"></div>
+          </div>
+          <div class="viewer-foot" id="viewer-foot" hidden>
+            <span class="viewer-foot-left" id="viewer-status"></span>
+            <span class="viewer-foot-right">
+              <span class="icon" data-icon="lock"></span>
+              Read-only — Sidequest never edits your files
+            </span>
+          </div>
+        </section>
+
+        <div class="resizer resizer-right" id="resizer-right" role="separator" aria-orientation="vertical" aria-label="Resize assistant" tabindex="-1"></div>
+
+        <aside class="assistant" id="assistant" aria-label="AI assistant">
+          <div class="assistant-head">
+            <div class="assistant-title-row">
+              <div class="assistant-heading">
+                <span class="spark-mark"><span class="icon" data-icon="sparkles"></span></span>
+                <div>
+                  <strong>Reading companion</strong>
+                  <span class="assistant-sub" id="assistant-sub">Ask about anything you select</span>
+                </div>
+              </div>
+              <div class="assistant-head-actions">
+                <button class="icon-button tiny" id="new-topic" type="button" aria-label="Clear conversation" title="Clear the active topic">
+                  <span class="icon" data-icon="compose"></span>
+                </button>
+                <button class="icon-button tiny" id="delete-topic" type="button" aria-label="Delete topic" title="Delete this topic">
+                  <span class="icon" data-icon="trash"></span>
+                </button>
+              </div>
+            </div>
+            <div class="topic-row">
+              <select id="topic-select" aria-label="Conversation topic" disabled>
+                <option value="">No topics yet</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="topic-banner" id="topic-banner" hidden></div>
+
+          <div class="messages" id="messages" aria-live="polite"></div>
+
+          <div class="composer" id="composer">
+            <div class="composer-attachments" id="composer-attachments" hidden></div>
+            <textarea id="followup" rows="2" placeholder="Ask about what you’re reading, or paste a screenshot…" disabled></textarea>
+            <div class="composer-bar">
+              <div class="composer-tools">
+                <button class="icon-button tiny" id="attach-image" type="button" aria-label="Attach an image" title="Attach an image — or paste a screenshot into the message box">
+                  <span class="icon" data-icon="paperclip"></span>
+                </button>
+                <input id="image-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/tiff,image/bmp,image/svg+xml" multiple hidden />
+              </div>
+              <span class="composer-hint" id="composer-hint">Paste a screenshot · ↵ to send</span>
+              <div class="composer-buttons">
+                <button class="button ghost small" id="stop" type="button" hidden>
+                  <span class="icon" data-icon="stop"></span>
+                  Stop
+                </button>
+                <button class="button primary small" id="send-followup" type="button" disabled>
+                  <span class="icon" data-icon="arrow-up"></span>
+                  Ask
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <div class="toast-host" id="toast-host" aria-live="polite"></div>
+      <div class="selection-toolbar" id="selection-toolbar" hidden role="toolbar" aria-label="Selection actions"></div>
+      <div class="context-menu" id="context-menu" hidden role="menu"></div>
+
+      <dialog class="dialog ask-dialog" id="ask-dialog">
+        <form id="ask-form" novalidate>
+          <header class="dialog-head">
+            <div>
+              <span class="eyebrow">Ask the companion</span>
+              <h2>What would you like to know?</h2>
+            </div>
+            <button class="icon-button" type="button" data-close-dialog aria-label="Close">
+              <span class="icon" data-icon="x"></span>
+            </button>
+          </header>
+
+          <div class="ask-source" id="ask-source">
+            <div class="ask-source-head">
+              <span class="icon" data-icon="quote"></span>
+              <span id="ask-source-label">Selected passage</span>
+              <span class="muted tiny" id="ask-source-count"></span>
+            </div>
+            <blockquote id="ask-excerpt"></blockquote>
+          </div>
+
+          <label class="field">
+            <span>Your question</span>
+            <textarea id="ask-question" rows="3" placeholder="Explain this, what does it mean here, what is the author claiming…"></textarea>
+          </label>
+
+          <fieldset class="topic-choice">
+            <legend>Where should this conversation go?</legend>
+            <label class="choice">
+              <input type="radio" name="topic-mode" value="new" checked />
+              <span class="choice-body">
+                <strong>Start a new topic</strong>
+                <span class="muted tiny">A fresh thread with this passage as its anchor.</span>
+              </span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="topic-mode" value="continue" id="topic-mode-continue" />
+              <span class="choice-body">
+                <strong>Continue an existing topic</strong>
+                <span class="muted tiny">Add this passage and question to a thread you already have.</span>
+                <select id="ask-topic-select" disabled aria-label="Topic to continue"></select>
+              </span>
+            </label>
+          </fieldset>
+
+          <label class="checkbox" id="ask-include-doc-row">
+            <input type="checkbox" id="ask-include-doc" />
+            <span>Include the whole document as context <span class="muted tiny">(truncated)</span></span>
+          </label>
+
+          <div class="dialog-actions">
+            <button class="button ghost" type="button" data-close-dialog>Cancel</button>
+            <button class="button primary" type="submit" id="ask-submit">
+              <span class="icon" data-icon="sparkles"></span>
+              Ask companion
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="dialog settings-dialog" id="settings-dialog">
+        <form id="settings-form" novalidate>
+          <header class="dialog-head">
+            <div>
+              <span class="eyebrow">Reading companion</span>
+              <h2>Model settings</h2>
+            </div>
+            <button class="icon-button" type="button" data-close-dialog aria-label="Close">
+              <span class="icon" data-icon="x"></span>
+            </button>
+          </header>
+
+          <div class="settings-grid">
+            <label class="field span-2">
+              <span>Provider</span>
+              <select id="settings-provider"></select>
+            </label>
+            <label class="field span-2" id="settings-base-row">
+              <span>Base URL</span>
+              <input id="settings-base" type="url" spellcheck="false" placeholder="https://api.openai.com/v1" />
+              <small class="field-hint" id="settings-base-hint"></small>
+            </label>
+            <label class="field" id="settings-model-row">
+              <span>Model</span>
+              <input id="settings-model" type="text" spellcheck="false" placeholder="model-name" list="settings-model-options" />
+              <datalist id="settings-model-options"></datalist>
+            </label>
+            <label class="field" id="settings-key-row">
+              <span>API key <span class="muted tiny" id="settings-key-note"></span></span>
+              <span class="key-field">
+                <input id="settings-key" type="password" spellcheck="false" autocomplete="off" placeholder="Paste key" />
+                <button class="icon-button tiny" type="button" id="toggle-key" aria-label="Show API key">
+                  <span class="icon" data-icon="eye"></span>
+                </button>
+              </span>
+            </label>
+            <label class="field span-2" id="settings-cli-row" hidden>
+              <span>Cursor Agent CLI <span class="muted tiny">(optional — auto-detected)</span></span>
+              <input id="settings-cli" type="text" spellcheck="false" placeholder="cursor-agent" />
+              <small class="field-hint" id="settings-cli-hint"></small>
+              <small class="field-hint">Runs the CLI in read-only Ask mode inside a private scratch folder. Your Cursor login and plan are used; no API key is stored.</small>
+            </label>
+            <label class="field" id="settings-temperature-row">
+              <span>Temperature <span class="muted tiny">(blank = provider default)</span></span>
+              <input id="settings-temperature" type="number" min="0" max="2" step="0.1" placeholder="—" />
+            </label>
+            <label class="field" id="settings-max-tokens-row">
+              <span>Max response tokens <span class="muted tiny">(0 = default)</span></span>
+              <input id="settings-max-tokens" type="number" min="0" max="32000" step="100" placeholder="0" />
+            </label>
+          </div>
+
+          <details class="advanced">
+            <summary>System instructions</summary>
+            <p class="muted tiny">Leave blank to use Sidequest's built-in reading-companion prompt.</p>
+            <textarea id="settings-system" rows="5" spellcheck="false"></textarea>
+          </details>
+
+          <p class="privacy-note">
+            <span class="icon" data-icon="lock"></span>
+            Settings are stored locally on this device. Only the passages you ask about — and the document context you opt into — are sent to the provider.
+          </p>
+
+          <div class="dialog-actions settings-actions">
+            <button class="button ghost" type="button" id="settings-reset">Reset preset</button>
+            <button class="button ghost" type="button" id="test-provider">
+              <span class="icon" data-icon="plug"></span>
+              Test connection
+            </button>
+            <span class="test-status" id="test-status"></span>
+            <span class="dialog-actions-spacer"></span>
+            <button class="button ghost" type="button" data-close-dialog>Cancel</button>
+            <button class="button primary" type="submit">Save settings</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="dialog confirm-dialog" id="confirm-dialog">
+        <form method="dialog">
+          <header class="dialog-head">
+            <div>
+              <h2 id="confirm-title">Are you sure?</h2>
+            </div>
+          </header>
+          <p id="confirm-message" class="confirm-message"></p>
+          <div class="dialog-actions">
+            <button class="button ghost" value="cancel">Cancel</button>
+            <button class="button danger" value="confirm" id="confirm-ok">Delete</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="dialog image-dialog" id="image-dialog">
+        <div class="image-dialog-head">
+          <span class="image-dialog-name" id="image-dialog-name"></span>
+          <button class="icon-button tiny" type="button" id="image-dialog-close" aria-label="Close image preview">
+            <span class="icon" data-icon="x"></span>
+          </button>
+        </div>
+        <img class="image-dialog-img" id="image-dialog-img" alt="" />
+      </dialog>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

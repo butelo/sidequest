@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="560" viewBox="0 0 900 560">
+  <rect width="900" height="560" fill="#fbf8f3"/>
+  <g fill="none" stroke="#d6d3d1" stroke-width="1.2">
+    <ellipse cx="450" cy="280" rx="340" ry="190"/>
+    <ellipse cx="450" cy="280" rx="245" ry="136"/>
+    <ellipse cx="450" cy="280" rx="150" ry="84"/>
+  </g>
+  <g stroke="#e3c3af" stroke-width="1" stroke-dasharray="4 6">
+    <path d="M110 280h680"/>
+    <path d="M450 90v380"/>
+  </g>
+  <circle cx="450" cy="280" r="54" fill="#9a3412"/>
+  <circle cx="450" cy="280" r="42" fill="none" stroke="#fbf8f3" stroke-width="1.2" opacity="0.65"/>
+  <text x="450" y="275" text-anchor="middle" font-family="Georgia, serif" font-size="15" fill="#fff9f4">reading</text>
+  <text x="450" y="294" text-anchor="middle" font-family="Georgia, serif" font-size="15" fill="#fff9f4">room</text>
+
+  <g font-family="Georgia, serif" font-size="15" fill="#1c1917">
+    <circle cx="210" cy="160" r="16" fill="#0f766e"/>
+    <text x="210" y="132" text-anchor="middle">north window</text>
+    <circle cx="690" cy="180" r="16" fill="#1d4ed8"/>
+    <text x="690" y="152" text-anchor="middle">reading room</text>
+    <circle cx="650" cy="420" r="16" fill="#7c3aed"/>
+    <text x="650" y="452" text-anchor="middle">lower garden</text>
+    <circle cx="260" cy="405" r="16" fill="#b45309"/>
+    <text x="260" y="437" text-anchor="middle">post box</text>
+  </g>
+  <g font-family="Menlo, monospace" font-size="10" fill="#a8a29e">
+    <text x="58" y="530">FIG. 1 — STATIONS IN LOOSE ORBIT. NO CENTRE.</text>
+    <text x="842" y="530" text-anchor="end">LANTERN ARCHIVE / 2026</text>
+  </g>
+</svg>

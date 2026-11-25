@@ -1,0 +1,56 @@
+{
+  "name": "The Lantern Archive",
+  "generatedAt": "2026-11-22T20:12:19.906Z",
+  "files": [
+    {
+      "path": "data/lantern-readings.csv",
+      "size": 400,
+      "modified": 1795346878054
+    },
+    {
+      "path": "diagrams/ocr-sample.png",
+      "size": 60775,
+      "modified": 1795354153222
+    },
+    {
+      "path": "diagrams/orbit.svg",
+      "size": 1652,
+      "modified": 1795346878062
+    },
+    {
+      "path": "docs/field-guide.pdf",
+      "size": 9105,
+      "modified": 1795346894028
+    },
+    {
+      "path": "letters/letter-to-mara.md",
+      "size": 1095,
+      "modified": 1795346878049
+    },
+    {
+      "path": "notes/attention.md",
+      "size": 1492,
+      "modified": 1795346878045
+    },
+    {
+      "path": "notes/glossary.md",
+      "size": 1359,
+      "modified": 1795346878041
+    },
+    {
+      "path": "notes/observatory-log.md",
+      "size": 1857,
+      "modified": 1795346878037
+    },
+    {
+      "path": "README.md",
+      "size": 2805,
+      "modified": 1795346878032
+    },
+    {
+      "path": "src/parse-lanterns.js",
+      "size": 1074,
+      "modified": 1795346878058
+    }
+  ]
+}
