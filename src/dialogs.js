@@ -109,6 +109,7 @@ export function openAskDialog(payload) {
     question: payload.question ?? "",
     includeDoc: Boolean(payload.includeDoc),
     forceIncludeDoc: Boolean(payload.forceIncludeDoc),
+    anchor: payload.anchor ?? null,
   }
   const form = askForm()
   const excerpt = askPayload.excerpt.trim()

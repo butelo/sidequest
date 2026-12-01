@@ -53,6 +53,7 @@ export function initSelection(ctx) {
     "pointerdown",
     (event) => {
       if (event.target.closest?.("#viewer-stage")) {
+        if (event.target.closest?.(".doc-pin")) return
         documentDrag = true
         hideToolbar()
         document.documentElement.classList.add("selecting-document")
@@ -119,6 +120,22 @@ function bindStage() {
   })
   stage().addEventListener("scroll", hideAll, true)
   stage().addEventListener("contextmenu", onContextMenu)
+}
+
+function textOffsetIn(root, node, offset) {
+  if (!root || node?.nodeType !== Node.TEXT_NODE) return null
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(candidate) {
+      if (candidate.parentElement?.closest?.(".doc-pin")) return NodeFilter.FILTER_REJECT
+      return NodeFilter.FILTER_ACCEPT
+    },
+  })
+  let total = 0
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    if (current === node) return total + offset
+    total += current.nodeValue?.length ?? 0
+  }
+  return null
 }
 
 function getSelection() {
@@ -196,7 +213,18 @@ function getSelection() {
     if (!union) return null
     rect = union
   }
-  return { text: clip(text), rect }
+
+  const anchor = {
+    quote: clip(text),
+    kind: state.currentFile?.kind ?? "",
+  }
+  if (state.currentFile?.kind === "markdown") {
+    const article = stage().querySelector(".doc-markdown")
+    const offset = textOffsetIn(article, range.startContainer, range.startOffset)
+    if (offset !== null) anchor.textOffset = offset
+  }
+
+  return { text: clip(text), rect, anchor }
 }
 
 function clip(text) {
@@ -252,6 +280,7 @@ function openAsk(question, selection = current) {
     docPath: file.path,
     docName: file.name,
     question,
+    anchor: selection.anchor ?? { quote: selection.text, kind: file.kind },
   })
   hideAll()
 }
@@ -304,6 +333,7 @@ function showMenu(x, y, selection) {
           question: "",
           includeDoc: true,
           forceIncludeDoc: true,
+          anchor: { quote: "", kind },
         })
         hideMenu()
       }),

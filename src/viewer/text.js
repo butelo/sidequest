@@ -6,9 +6,12 @@ import {
 } from "@codemirror/language"
 import { languages } from "@codemirror/language-data"
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search"
-import { Compartment, EditorState } from "@codemirror/state"
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state"
 import {
+  Decoration,
   EditorView,
+  ViewPlugin,
+  WidgetType,
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -19,6 +22,8 @@ import {
 import { copyText, create } from "../lib/dom.js"
 import { icon } from "../lib/icons.js"
 import { readTextFile } from "../lib/fs.js"
+import { findQuoteOffset } from "../lib/anchors.js"
+import { createPinButton, flashPinElement } from "../pins.js"
 
 const wrapCompartment = new Compartment()
 
@@ -44,6 +49,82 @@ const editorTheme = EditorView.theme({
     boxShadow: "0 8px 24px rgb(28 25 23 / 12%)",
   },
 })
+
+const pinEffect = StateEffect.define()
+
+const pinField = StateField.define({
+  create: () => [],
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(pinEffect)) return effect.value
+    }
+    return value
+  },
+})
+
+class PinWidget extends WidgetType {
+  constructor(pin) {
+    super()
+    this.pin = pin
+  }
+
+  eq(other) {
+    return other.pin?.id === this.pin.id && other.pin?.ordinal === this.pin.ordinal
+  }
+
+  toDOM() {
+    return createPinButton(this.pin, { className: "in-editor" })
+  }
+
+  ignoreEvent() {
+    return true
+  }
+}
+
+function pinDecorations(state, pins) {
+  if (!pins?.length) return Decoration.none
+  const doc = state.doc
+  const text = doc.toString()
+  const searchable = text.length <= 1_500_000
+  const ranges = []
+  for (const pin of pins) {
+    let position = null
+    const anchor = pin.anchor ?? {}
+    if (Number.isInteger(anchor.line) && anchor.line >= 1) {
+      const line = doc.line(Math.min(anchor.line, doc.lines))
+      position = line.from + Math.min(Math.max(0, Number(anchor.ch) || 0), line.length)
+    } else if (pin.quote && searchable) {
+      const hit = findQuoteOffset(text, pin.quote)
+      if (hit) position = hit.start
+    }
+    if (position === null) continue
+    ranges.push(
+      Decoration.widget({
+        widget: new PinWidget(pin),
+        side: 1,
+      }).range(position),
+    )
+  }
+  return Decoration.set(ranges, true)
+}
+
+const pinPlugin = ViewPlugin.fromClass(
+  class {
+    constructor(view) {
+      this.decorations = pinDecorations(view.state, view.state.field(pinField))
+    }
+
+    update(update) {
+      const pinsChanged = update.transactions.some((transaction) =>
+        transaction.effects.some((effect) => effect.is(pinEffect)),
+      )
+      if (update.docChanged || pinsChanged) {
+        this.decorations = pinDecorations(update.state, update.state.field(pinField))
+      }
+    }
+  },
+  { decorations: (plugin) => plugin.decorations },
+)
 
 async function languageSupport(name) {
   const description = LanguageDescription.matchFilename(languages, name)
@@ -76,6 +157,7 @@ function withCommonExtensions(extensions) {
 export async function mountText(container, file, ctx, options = {}) {
   const text = options.text ?? (await readTextFile(file.path))
   const wrapDefault = options.wrap ?? file.kind !== "code"
+  const pins = Array.isArray(ctx.pins) ? ctx.pins : []
 
   const wrapper = create("div", { class: "text-view" })
   if (text.length > 1_500_000) {
@@ -103,6 +185,8 @@ export async function mountText(container, file, ctx, options = {}) {
       extensions: withCommonExtensions([
         language,
         wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
+        pinField.init(() => pins),
+        pinPlugin,
       ]),
     }),
   })
@@ -154,10 +238,19 @@ export async function mountText(container, file, ctx, options = {}) {
       if (range.empty) return null
       const selected = view.state.sliceDoc(range.from, range.to).trim()
       if (!selected) return null
+      const anchor = {
+        quote: selected,
+        kind: file.kind,
+        line: view.state.doc.lineAt(range.from).number,
+        ch: range.from - view.state.doc.lineAt(range.from).from,
+        endLine: view.state.doc.lineAt(range.to).number,
+        endCh: range.to - view.state.doc.lineAt(range.to).from,
+      }
       const head = view.coordsAtPos(range.head)
       if (head) {
         return {
           text: selected,
+          anchor,
           rect: {
             left: head.left,
             top: head.top,
@@ -173,6 +266,7 @@ export async function mountText(container, file, ctx, options = {}) {
       if (!start || !end) return null
       return {
         text: selected,
+        anchor,
         rect: {
           left: Math.min(start.left, end.left),
           top: Math.min(start.top, end.top),
@@ -180,6 +274,31 @@ export async function mountText(container, file, ctx, options = {}) {
           bottom: Math.max(start.bottom, end.bottom),
         },
       }
+    },
+    setPins(next = ctx.pins) {
+      view.dispatch({ effects: pinEffect.of(Array.isArray(next) ? next : []) })
+    },
+    focusPin(pin) {
+      const anchor = pin.anchor ?? {}
+      let position = null
+      if (Number.isInteger(anchor.line) && anchor.line >= 1) {
+        const line = view.state.doc.line(Math.min(anchor.line, view.state.doc.lines))
+        position = line.from + Math.min(Math.max(0, Number(anchor.ch) || 0), line.length)
+      } else if (pin.quote && view.state.doc.length <= 1_500_000) {
+        const hit = findQuoteOffset(view.state.doc.toString(), pin.quote)
+        if (hit) position = hit.start
+      }
+      if (position === null) return false
+
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: "center" }) })
+      const reveal = () => {
+        const element = view.dom.querySelector(
+          `[data-pin-id="${CSS.escape(String(pin.id))}"]`,
+        )
+        if (element) flashPinElement(element)
+      }
+      requestAnimationFrame(() => requestAnimationFrame(reveal))
+      return true
     },
     async getDocumentText() {
       return text

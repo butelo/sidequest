@@ -1,6 +1,7 @@
 import { create } from "../lib/dom.js"
 import { readBinaryFile, readTextFile } from "../lib/fs.js"
 import { metaChips, renderMarkdown } from "../lib/markdown.js"
+import { createPinButton, flashPinElement, insertPinAtPoint, locateQuoteInDom } from "../pins.js"
 import {
   basename,
   dirname,
@@ -105,6 +106,37 @@ export async function mountMarkdown(container, file, ctx) {
     )
   }
 
+  function clearPins() {
+    for (const node of renderedHost.querySelectorAll(".doc-pin, .doc-pin-strip")) node.remove()
+  }
+
+  function renderPins(article) {
+    clearPins()
+    const unplaced = []
+    for (const pin of ctx.pins ?? []) {
+      const quote = pin.quote || pin.anchor?.quote || ""
+      if (!quote) {
+        unplaced.push(pin)
+        continue
+      }
+      const point = locateQuoteInDom(article, quote, pin.anchor?.textOffset)
+      if (!point || !insertPinAtPoint(point, pin)) {
+        unplaced.push(pin)
+        continue
+      }
+    }
+    if (!unplaced.length) return
+    const strip = create("div", { class: "doc-pin-strip" })
+    strip.append(
+      create("span", {
+        class: "doc-pin-strip-label",
+        text: "Conversations in this document",
+      }),
+    )
+    for (const pin of unplaced) strip.append(createPinButton(pin))
+    renderedHost.insertBefore(strip, article)
+  }
+
   function renderRendered() {
     source?.destroy()
     source = null
@@ -127,6 +159,7 @@ export async function mountMarkdown(container, file, ctx) {
       renderedHost.append(row)
     }
     renderedHost.append(article)
+    renderPins(article)
     void hydrateImages(article)
   }
 
@@ -153,6 +186,7 @@ export async function mountMarkdown(container, file, ctx) {
   }
 
   renderedHost.addEventListener("click", (event) => {
+    if (event.target.closest?.(".doc-pin")) return
     const anchor = event.target.closest?.("a[href]")
     if (!anchor) return
     const href = anchor.getAttribute("href") ?? ""
@@ -197,6 +231,23 @@ export async function mountMarkdown(container, file, ctx) {
   return {
     getSelection() {
       return source?.getSelection?.() ?? null
+    },
+    setPins() {
+      if (mode === "rendered") {
+        const article = renderedHost.querySelector(".doc-markdown")
+        if (article) renderPins(article)
+      } else {
+        source?.setPins?.(ctx.pins)
+      }
+    },
+    focusPin(pin) {
+      if (mode === "source") return source?.focusPin?.(pin) ?? false
+      const element = renderedHost.querySelector(
+        `[data-pin-id="${CSS.escape(String(pin.id))}"]`,
+      )
+      if (!element) return false
+      flashPinElement(element)
+      return true
     },
     async getDocumentText() {
       return text

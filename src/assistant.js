@@ -6,7 +6,9 @@ import { markdownToHtml, renderMarkdown } from "./lib/markdown.js"
 import { configFor, providerFor, providerSupportsImages } from "./lib/providers.js"
 import { relativeTo } from "./lib/paths.js"
 import { isMissingConfiguration, streamChat } from "./lib/ai.js"
+import { documentPathForMessage, sanitizeAnchor } from "./lib/anchors.js"
 import { confirmDialog, openImagePreview, toast } from "./dialogs.js"
+import { notifyPinsChanged } from "./pins.js"
 import {
   activeTopic,
   addMessage,
@@ -75,6 +77,7 @@ export function initAssistant(ctx) {
     if (!confirmed) return
     removeTopic(topic.id)
     render()
+    notifyPinsChanged()
     toast("Topic deleted.")
   })
 
@@ -140,6 +143,9 @@ export function initAssistant(ctx) {
   })
 
   messagesEl().addEventListener("click", onMessagesClick)
+  document.addEventListener("sidequest:open-conversation", (event) => {
+    openConversation(event.detail ?? {})
+  })
   render()
 }
 
@@ -346,7 +352,7 @@ function renderBanner() {
   )
 }
 
-function renderMessages({ keepScroll = false } = {}) {
+function renderMessages({ keepScroll = false, focusMessageId = null } = {}) {
   const host = messagesEl()
   const topic = activeTopic()
   const nearBottom = isNearBottom()
@@ -356,9 +362,22 @@ function renderMessages({ keepScroll = false } = {}) {
     host.append(emptyState())
     return
   }
+  const firstUserId = topic.messages.find((message) => message.role === "user")?.id ?? null
+  const workspaceRoot = state.workspace?.root ?? ""
   for (const message of topic.messages) {
+    let jumpable = false
+    if (message.role === "user" && (message.excerpt || message.anchor?.quote)) {
+      jumpable = Boolean(
+        documentPathForMessage(message, topic, {
+          firstUser: message.id === firstUserId,
+          workspaceRoot,
+        }),
+      )
+    }
     const node =
-      message.role === "assistant" ? assistantMessage(message) : userMessage(message)
+      message.role === "assistant"
+        ? assistantMessage(message)
+        : userMessage(message, { topicId: topic.id, jumpable })
     host.append(node)
     if (message.status === "streaming") {
       streamingView = {
@@ -376,7 +395,24 @@ function renderMessages({ keepScroll = false } = {}) {
       ),
     )
   }
-  if (!keepScroll || nearBottom) requestAnimationFrame(scrollToBottom)
+  if (focusMessageId) requestAnimationFrame(() => focusMessage(focusMessageId))
+  else if (!keepScroll || nearBottom) requestAnimationFrame(scrollToBottom)
+}
+
+let focusTimer = 0
+
+function focusMessage(messageId) {
+  const node = messagesEl().querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)
+  if (!node) {
+    scrollToBottom()
+    return
+  }
+  node.scrollIntoView({ block: "center", behavior: "smooth" })
+  node.classList.remove("is-pin-target")
+  void node.offsetWidth
+  node.classList.add("is-pin-target")
+  clearTimeout(focusTimer)
+  focusTimer = window.setTimeout(() => node.classList.remove("is-pin-target"), 2000)
 }
 
 function emptyState() {
@@ -489,7 +525,7 @@ function messageAttachmentGrid(attachments) {
   return host
 }
 
-function userMessage(message) {
+function userMessage(message, { topicId, jumpable = false } = {}) {
   const node = create("div", { class: "msg msg-user", dataset: { messageId: message.id } })
   const meta = create(
     "div",
@@ -502,15 +538,19 @@ function userMessage(message) {
   if (message.attachments?.length) {
     body.append(messageAttachmentGrid(message.attachments))
   }
-  if (message.question) body.append(create("p", { class: "msg-question", text: message.question }))
+  if (message.question) {
+    const question = create("p", { class: "msg-question", text: message.question })
+    if (jumpable) makeJumpLink(question, topicId, message.id)
+    body.append(question)
+  }
   if (message.excerpt) {
-    body.append(
-      create("blockquote", {
-        class: "msg-quote is-collapsed",
-        text: message.excerpt,
-        title: message.excerpt,
-      }),
-    )
+    const quote = create("blockquote", {
+      class: "msg-quote is-collapsed",
+      text: message.excerpt,
+      title: message.excerpt,
+    })
+    if (jumpable) makeJumpLink(quote, topicId, message.id)
+    body.append(quote)
   }
   const sourceLabel = message.source || ""
   if (sourceLabel || message.includeDoc) {
@@ -520,16 +560,61 @@ function userMessage(message) {
     body.append(create("div", { class: "msg-doc-context" }, icon("file-text"), bits))
   }
   node.append(meta, body)
-  node.append(
-    messageTools([
-      {
-        icon: "copy",
-        label: "Copy",
-        action: () => copyMessage(message),
-      },
-    ]),
-  )
+  const tools = [
+    {
+      icon: "copy",
+      label: "Copy",
+      action: () => copyMessage(message),
+    },
+  ]
+  if (jumpable) {
+    tools.unshift({
+      icon: "locate",
+      label: "In document",
+      action: () => showInDocument(topicId, message.id),
+    })
+  }
+  node.append(messageTools(tools))
   return node
+}
+
+function makeJumpLink(element, topicId, messageId) {
+  element.classList.add("is-jump-link")
+  element.title = "Show this passage in the document"
+  element.setAttribute("role", "button")
+  element.tabIndex = 0
+
+  let clickTimer = 0
+  const jump = () => showInDocument(topicId, messageId)
+  element.addEventListener("click", (event) => {
+    const selection = window.getSelection()
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      selection.anchorNode &&
+      element.contains(selection.anchorNode)
+    ) {
+      return
+    }
+    clearTimeout(clickTimer)
+    if (event.detail > 1) return
+    clickTimer = window.setTimeout(jump, 160)
+  })
+  element.addEventListener("dblclick", () => clearTimeout(clickTimer))
+  element.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return
+    event.preventDefault()
+    clearTimeout(clickTimer)
+    jump()
+  })
+}
+
+function showInDocument(topicId, messageId) {
+  document.dispatchEvent(
+    new CustomEvent("sidequest:show-pin", {
+      detail: { topicId, messageId },
+    }),
+  )
 }
 
 function assistantMessage(message) {
@@ -668,14 +753,29 @@ function updateSub() {
     : "Ask about anything you select — or paste a screenshot"
 }
 
-export function render() {
+export function render({ focusMessageId = null } = {}) {
   renderTopicSelect()
   renderBanner()
-  renderMessages()
+  renderMessages({ focusMessageId })
   renderAttachments()
   updateComposer()
   updateSub()
   autoresize()
+}
+
+export function openConversation({ topicId, messageId } = {}) {
+  const topic = topicById(topicId)
+  if (!topic) {
+    toast("That conversation is no longer available.", "info")
+    return
+  }
+  if (state.streaming && state.activeTopicId !== topic.id) {
+    toast("Wait for the current answer to finish before opening another topic.", "info")
+    return
+  }
+  setActiveTopic(topic.id)
+  context?.expandAssistant?.()
+  render({ focusMessageId: messageId })
 }
 
 function scrollToBottom() {
@@ -713,9 +813,16 @@ export async function handleAsk(payload) {
     question,
     excerpt: payload.excerpt || "",
     source,
+    docPath: payload.docPath || "",
+    anchor:
+      sanitizeAnchor(payload.anchor) ??
+      (payload.excerpt
+        ? sanitizeAnchor({ quote: payload.excerpt, kind: state.currentFile?.kind ?? "" })
+        : null),
     includeDoc: Boolean(payload.includeDoc),
     docContext: "",
   })
+  notifyPinsChanged()
 
   render()
   context.expandAssistant?.()

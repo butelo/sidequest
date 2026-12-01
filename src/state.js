@@ -1,5 +1,6 @@
 import { loadConversations, loadRecent, saveConversations } from "./lib/fs.js"
 import { inTauri } from "./lib/env.js"
+import { sanitizeAnchor } from "./lib/anchors.js"
 import {
   limitImageHistory,
   MAX_ATTACHMENTS,
@@ -53,6 +54,8 @@ function sanitizeMessage(message) {
     question: typeof message.question === "string" ? message.question : "",
     excerpt: typeof message.excerpt === "string" ? message.excerpt : "",
     source: typeof message.source === "string" ? message.source : "",
+    docPath: typeof message.docPath === "string" ? message.docPath : "",
+    anchor: sanitizeAnchor(message.anchor),
     docContext: typeof message.docContext === "string" ? message.docContext : "",
     includeDoc: Boolean(message.includeDoc),
     attachments: Array.isArray(message.attachments)

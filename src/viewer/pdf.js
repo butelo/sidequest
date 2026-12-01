@@ -5,6 +5,7 @@ import { readBinaryFile } from "../lib/fs.js"
 import { icon } from "../lib/icons.js"
 import { createImageAttachmentFromCanvas } from "../lib/images.js"
 import { startRegionCapture } from "../lib/region-capture.js"
+import { createPinButton, flashPinElement } from "../pins.js"
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -140,6 +141,8 @@ export async function mountPdf(container, file, ctx) {
   let destroyed = false
   let lastWidth = 0
   let regionCapture = null
+  let activePinLayer = null
+  let pendingPinFocusId = null
 
   // PDF.js positions every text run as an absolutely positioned span, which
   // leaves blank gaps between the lines. WebKit resolves a drag that crosses
@@ -382,6 +385,76 @@ export async function mountPdf(container, file, ctx) {
     })
   }
 
+  function applyPins() {
+    if (!activePinLayer) return
+    activePinLayer.replaceChildren()
+    for (const pin of ctx.pins ?? []) {
+      const anchor = pin.anchor ?? {}
+      if (Number(anchor.page) !== pageNumber) continue
+      if (!Number.isFinite(anchor.xPct) || !Number.isFinite(anchor.yPct)) continue
+      const button = createPinButton(pin, { className: "is-pdf" })
+      button.style.left = `${anchor.xPct * 100}%`
+      button.style.top = `${anchor.yPct * 100}%`
+      activePinLayer.append(button)
+    }
+  }
+
+  function findPinButton(pinId) {
+    if (!activePinLayer) return null
+    const wanted = String(pinId)
+    for (const node of activePinLayer.querySelectorAll(".doc-pin[data-pin-id]")) {
+      if (node.dataset.pinId === wanted) return node
+    }
+    return null
+  }
+
+  function focusPin(pin) {
+    const page = Number(pin.anchor?.page)
+    if (Number.isInteger(page) && page >= 1 && page !== pageNumber) {
+      pendingPinFocusId = pin.id
+      goToPage(page)
+      return true
+    }
+    const element = findPinButton(pin.id)
+    if (!element) return false
+    flashPinElement(element)
+    return true
+  }
+
+  function pdfSelection() {
+    const selection = window.getSelection()
+    if (!selection || selection.isCollapsed || !selection.rangeCount) return null
+    const range = selection.getRangeAt(0)
+    if (!pageWrap.contains(range.commonAncestorContainer)) return null
+    const text = selection.toString().replace(/\u00a0/g, " ").trim()
+    if (!text) return null
+
+    const rects = [...range.getClientRects()].filter((rect) => rect.width || rect.height)
+    const union = range.getBoundingClientRect()
+    const first = rects[0] ?? union
+    const last = rects[rects.length - 1] ?? union
+    const pageRect = pageWrap.getBoundingClientRect()
+    const clamp = (value) => Math.min(1, Math.max(0, value))
+    return {
+      text,
+      anchor: {
+        quote: text,
+        kind: "pdf",
+        page: pageNumber,
+        xPct: clamp((first.left - pageRect.left) / Math.max(1, pageRect.width)),
+        yPct: clamp((first.top - pageRect.top) / Math.max(1, pageRect.height)),
+      },
+      rect: {
+        left: last.left,
+        top: last.top,
+        right: last.left,
+        bottom: last.bottom,
+        width: 0,
+        height: last.height,
+      },
+    }
+  }
+
   async function sendRegion(canvas, rectangle) {
     try {
       const scaleX = canvas.width / Math.max(1, pageWrap.clientWidth)
@@ -456,7 +529,10 @@ export async function mountPdf(container, file, ctx) {
       pageWrap.style.setProperty("--scale-round-y", "1px")
 
       const textLayerDiv = makeTextLayerDiv()
-      pageWrap.replaceChildren(canvas, textLayerDiv)
+      const pinLayer = create("div", { class: "doc-pin-layer" })
+      pageWrap.replaceChildren(canvas, textLayerDiv, pinLayer)
+      activePinLayer = pinLayer
+      applyPins()
 
       renderTask = page.render({
         canvasContext: context,
@@ -478,6 +554,14 @@ export async function mountPdf(container, file, ctx) {
       textLayerDiv.append(create("div", { class: "endOfContent", "aria-hidden": "true" }))
       pageWrap.classList.remove("is-rendering")
       updateToolbar()
+      const focusId = pendingPinFocusId
+      pendingPinFocusId = null
+      if (focusId !== null) {
+        requestAnimationFrame(() => {
+          const element = findPinButton(focusId)
+          if (element) flashPinElement(element)
+        })
+      }
     } catch (error) {
       if (error?.name === "RenderingCancelledException") return
       if (destroyed || token !== renderSequence) return
@@ -545,6 +629,13 @@ export async function mountPdf(container, file, ctx) {
   await renderPage()
 
   return {
+    getSelection() {
+      return pdfSelection()
+    },
+    setPins() {
+      applyPins()
+    },
+    focusPin,
     async getDocumentText() {
       if (textCache) return textCache
       const maxPages = Math.min(doc.numPages, 40)

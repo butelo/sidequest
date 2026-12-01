@@ -42,6 +42,8 @@ You can also ask about a picture: paste a screenshot into the composer (⌘V / C
 
 The Ask dialog shows the selected passage, takes your question, and lets you choose whether to **start a new topic** or **continue an existing one**. The conversation opens in the right-hand panel, streams the answer, and supports follow-ups, stop, copy and retry. Topics persist per folder.
 
+Every question asked from a passage leaves a numbered **pin** beside that passage. The pin belongs to the message that asked the question, so clicking it opens the assistant on that topic and scrolls to the exact exchange. The reverse works too: click a question, or its quoted passage, in the chat to jump back to that passage — opening the document first if it is not already open. The conversation button in the document header lists every thread anchored in the open file — including whole-document questions. Pins are stored with the conversations, never in your files, so Sidequest still leaves the folder untouched.
+
 The companion is read-only by design: it has no tools that can write, rename or delete anything.
 
 ![The Ask dialog, with new-topic and continue-topic choices](docs/ask.png)
@@ -163,6 +165,7 @@ No Cursor credentials are stored by Sidequest — authentication stays in the Cu
 src/
   main.js             app wiring, panels, keyboard, drag & drop
   assistant.js        topics, streaming messages, composer
+  pins.js             conversation pins in documents and the document header
   selection.js        floating selection toolbar + context menu
   dialogs.js          ask dialog, confirmations, toasts
   settings-panel.js   provider configuration
@@ -170,12 +173,12 @@ src/
   welcome.js          welcome / recent folders
   viewer/             dispatcher + markdown, HTML, text, image, PDF, fallback
   lib/                AI client, chat payloads, images, region capture, SSE parsing,
-                      providers, paths, markdown, fs adapter
+                      providers, paths, markdown, fs adapter, anchor matching
 src-tauri/
   src/lib.rs          scoped file commands, search, conversation storage
   capabilities/       Tauri permission scopes
 public/demo/          the bundled Lantern Archive demo
-tests/                path, SSE, provider, chat-payload and image-attachment unit tests
+tests/                path, SSE, provider, chat-payload, image-attachment and anchor tests
 ```
 
 The demo includes `diagrams/ocr-sample.png`. Open it and click **Extract text** to try the OCR text layer, or **Send image** / **Snapshot** to ask the companion about it; the same works for any screenshot in a folder you open and for PDF pages.
@@ -209,8 +212,9 @@ python3 scripts/make-demo-pdf.py
 - OCR for screenshots currently bundles the English Tesseract model only. It runs locally and produces a real selectable text layer; the assistant can use that text when you select it. Image input needs a vision-capable HTTP provider, and the Cursor CLI provider cannot receive screenshots.
 - Rendered HTML runs page scripts in an isolated origin. Sites that depend on external CDN scripts, service workers or top-level navigation may not behave exactly as they do in a browser; use **Open in default app** for full browser fidelity.
 - PDF context is extracted from the first 40 pages, and only one PDF page is rendered at a time.
+- Conversation pins follow their passage by matching the quoted text, not by writing anything into your files. They are drawn inline in Markdown, text/code and PDF views; rendered HTML pages draw them inline in the desktop app and list them in the document header otherwise. If a passage is edited beyond recognition, its conversation stays reachable from the header list.
 - There is no live file watching; use the refresh button in the top bar.
-- Text files are limited to 8 MB and binary files to 64 MB. Attached images are downscaled to a 1600 px longest edge and re-encoded before they are sent or stored.
+- Text and source views are limited to 8 MB and binary files to 64 MB. A larger HTML page still renders in the sandboxed view, because it is served straight from disk rather than read into the page; only its **Source** toggle is unavailable, and it offers **Open in default app** instead. Attached images are downscaled to a 1600 px longest edge and re-encoded before they are sent or stored.
 - The app is intentionally read-only: no editing, rewriting or annotation of source files.
 
 ## License

@@ -310,6 +310,7 @@ function selectionPayload(question = "") {
     docPath: state.currentFile.path,
     docName: state.currentFile.name,
     question,
+    anchor: fromViewer?.anchor ?? { quote: text, kind: state.currentFile.kind },
   }
 }
 

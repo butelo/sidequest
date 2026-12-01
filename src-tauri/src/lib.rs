@@ -94,6 +94,134 @@ const HTML_BRIDGE: &str = r##"
     };
   };
   let timer = 0;
+  const normalizeWithMap = (value) => {
+    let text = "";
+    const map = [];
+    let pendingSpace = false;
+    for (let index = 0; index < value.length; index += 1) {
+      const char = value[index];
+      if (/\s/.test(char)) {
+        pendingSpace = true;
+        continue;
+      }
+      if (pendingSpace && text) {
+        text += " ";
+        map.push(index);
+      }
+      pendingSpace = false;
+      const lower = char.toLowerCase();
+      text += lower;
+      for (let offset = 0; offset < lower.length; offset += 1) map.push(index);
+    }
+    return { text, map };
+  };
+  const findPinPoint = (quote) => {
+    const candidates = [];
+    const lines = String(quote || "").split(/\r?\n/);
+    for (const line of lines.slice(0, 6)) {
+      const clean = line.trim();
+      if (clean.length >= 6 && !candidates.includes(clean)) candidates.push(clean);
+    }
+    candidates.push(String(quote || ""));
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let text = "";
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (parent && parent.closest("script,style,textarea,svg,[data-sidequest-pin]")) continue;
+      const value = node.nodeValue || "";
+      if (!value) continue;
+      nodes.push({ node, start: text.length, end: text.length + value.length });
+      text += value;
+    }
+    const source = normalizeWithMap(text);
+    for (const candidate of candidates) {
+      const needle = normalizeWithMap(candidate).text.trim();
+      if (needle.length < 4) continue;
+      const index = source.text.indexOf(needle);
+      if (index === -1) continue;
+      const raw = source.map[index];
+      for (const entry of nodes) {
+        if (raw >= entry.start && raw < entry.end) {
+          return { node: entry.node, offset: raw - entry.start };
+        }
+      }
+    }
+    return null;
+  };
+  let pinsMarked = false;
+  let pendingPinFocus = null;
+  const focusPin = (id) => {
+    for (const pin of document.querySelectorAll("[data-sidequest-pin]")) {
+      if (pin.getAttribute("data-sidequest-pin") !== String(id)) continue;
+      try {
+        pin.scrollIntoView({ block: "center", behavior: "smooth" });
+      } catch (error) {}
+      pin.style.boxShadow = "0 0 0 4px rgba(154, 52, 18, 0.32)";
+      setTimeout(() => {
+        pin.style.boxShadow = "";
+      }, 1600);
+      return true;
+    }
+    if (pinsMarked) {
+      send({ type: "sidequest:pin-missing", id: String(id || "") });
+    } else {
+      pendingPinFocus = String(id || "");
+    }
+    return false;
+  };
+  const markPins = (pins) => {
+    if (!document.body) {
+      document.addEventListener("DOMContentLoaded", () => markPins(pins), { once: true });
+      return;
+    }
+    pinsMarked = true;
+    for (const old of document.querySelectorAll("[data-sidequest-pin]")) old.remove();
+
+
+    for (const pin of Array.isArray(pins) ? pins : []) {
+      const point = findPinPoint(pin.quote);
+      if (!point) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("data-sidequest-pin", String(pin.id || ""));
+      button.textContent = String(pin.ordinal || 1);
+      button.title = String(pin.title || "Open the conversation");
+      button.setAttribute(
+        "style",
+        "display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 4px;margin:0 3px;border:1px solid #9a3412;border-radius:999px;background:#9a3412;color:#fffdfa;font:650 10px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;vertical-align:super;cursor:pointer;user-select:none;-webkit-user-select:none;"
+      );
+      try {
+        const link = point.node.parentElement && point.node.parentElement.closest
+          ? point.node.parentElement.closest("a[href]")
+          : null;
+        if (link && link.parentNode) {
+          link.insertAdjacentElement("afterend", button);
+        } else {
+          const range = document.createRange();
+          range.setStart(point.node, point.offset);
+          range.collapse(true);
+          range.insertNode(button);
+        }
+      } catch (error) {}
+    }
+    if (pendingPinFocus !== null) {
+      const id = pendingPinFocus;
+      pendingPinFocus = null;
+      focusPin(id);
+    }
+  };
+  const readDocumentText = () => {
+    if (!document.body) return "";
+    const pins = [...document.querySelectorAll("[data-sidequest-pin]")];
+    const previous = pins.map((pin) => pin.style.display);
+    for (const pin of pins) pin.style.display = "none";
+    const text = document.body.innerText || "";
+    pins.forEach((pin, index) => {
+      pin.style.display = previous[index];
+    });
+    return text;
+  };
   const scheduleSelection = () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
@@ -119,6 +247,13 @@ const HTML_BRIDGE: &str = r##"
     });
   }, true);
   document.addEventListener("click", (event) => {
+    const pin = event.target && event.target.closest ? event.target.closest("[data-sidequest-pin]") : null;
+    if (pin) {
+      event.preventDefault();
+      event.stopPropagation();
+      send({ type: "sidequest:pin", id: pin.getAttribute("data-sidequest-pin") });
+      return;
+    }
     const anchor = event.target && event.target.closest ? event.target.closest("a[href]") : null;
     if (!anchor) return;
     const href = anchor.getAttribute("href");
@@ -130,11 +265,21 @@ const HTML_BRIDGE: &str = r##"
   window.addEventListener("message", (event) => {
     if (event.source !== window.parent) return;
     const data = event.data;
-    if (!data || data.token !== TOKEN || data.type !== "sidequest:request-document-text") return;
-    send({
-      type: "sidequest:document-text",
-      text: document.body ? document.body.innerText : ""
-    });
+    if (!data || data.token !== TOKEN) return;
+    if (data.type === "sidequest:request-document-text") {
+      send({
+        type: "sidequest:document-text",
+        text: readDocumentText()
+      });
+      return;
+    }
+    if (data.type === "sidequest:pins") {
+      markPins(data.pins);
+      return;
+    }
+    if (data.type === "sidequest:focus-pin") {
+      focusPin(data.id);
+    }
   });
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape") send({ type: "sidequest:escape" });
@@ -1430,6 +1575,14 @@ mod tests {
         );
         assert!(output.contains("<meta charset=\"utf-8\"><script>BRIDGE</script><title>"));
         assert!(output.ends_with("</html>"));
+    }
+
+    #[test]
+    fn html_bridge_places_and_opens_conversation_pins() {
+        assert!(HTML_BRIDGE.contains("sidequest:pins"));
+        assert!(HTML_BRIDGE.contains("sidequest:pin"));
+        assert!(HTML_BRIDGE.contains("sidequest:focus-pin"));
+        assert!(HTML_BRIDGE.contains("data-sidequest-pin"));
     }
 
     #[test]

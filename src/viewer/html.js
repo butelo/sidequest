@@ -3,12 +3,18 @@ import { inTauri, readTextFile } from "../lib/fs.js"
 import { icon } from "../lib/icons.js"
 import { basename, dirname, fileKind, isWithin, joinPath, relativeTo } from "../lib/paths.js"
 import { openAskDialog } from "../dialogs.js"
+import { pinTooltip, requestOpenConversation } from "../pins.js"
 import { mountText } from "./text.js"
 
 const VIEWABLE = new Set(["html", "markdown", "text", "code", "image", "pdf"])
 
 export async function mountHtml(container, file, ctx) {
-  let source = await readTextFile(file.path)
+  // The rendered view loads the page through the sandboxed protocol, so the
+  // text itself is only needed for the source view and for the browser
+  // preview, which has no native reader behind it. Read it lazily: pages such
+  // as generated session exports run past the 8 MB the text reader allows and
+  // still render perfectly well.
+  let source = inTauri ? null : await readTextFile(file.path)
   let mode = "rendered"
   let rendered = null
   let sourceView = null
@@ -76,6 +82,24 @@ export async function mountHtml(container, file, ctx) {
     document.dispatchEvent(new CustomEvent("sidequest:selection-changed"))
   }
 
+  function postPins() {
+    if (!frame || !session) return
+    const pins = (ctx.pins ?? []).map((pin) => ({
+      id: pin.id,
+      ordinal: pin.ordinal,
+      quote: pin.quote,
+      title: pinTooltip(pin),
+    }))
+    try {
+      frame.contentWindow.postMessage(
+        { type: "sidequest:pins", token: session.session, pins },
+        "*",
+      )
+    } catch {
+      /* the frame may still be loading */
+    }
+  }
+
   function onMessage(event) {
     if (!frame || event.source !== frame.contentWindow) return
     const data = event.data
@@ -110,7 +134,25 @@ export async function mountHtml(container, file, ctx) {
         question: "",
         includeDoc: !data.text?.trim(),
         forceIncludeDoc: !data.text?.trim(),
+        anchor: {
+          quote: data.text?.trim() || "",
+          kind: "html",
+        },
       })
+      return
+    }
+
+    if (data.type === "sidequest:pin") {
+      const pin = (ctx.pins ?? []).find((item) => item.id === data.id)
+      if (pin) {
+        document.dispatchEvent(new CustomEvent("sidequest:selection-clear"))
+        requestOpenConversation(pin.topicId, pin.messageId)
+      }
+      return
+    }
+
+    if (data.type === "sidequest:pin-missing") {
+      ctx.toast?.("That passage could not be located in the page.", "info")
       return
     }
 
@@ -121,13 +163,14 @@ export async function mountHtml(container, file, ctx) {
 
     if (data.type === "sidequest:ready") {
       hideLoading()
+      postPins()
       return
     }
 
     if (data.type === "sidequest:document-text") {
       if (pendingText) {
         clearTimeout(pendingText.timer)
-        pendingText.resolve(data.text || source)
+        pendingText.resolve(data.text || source || "")
         pendingText = null
       }
       return
@@ -211,8 +254,13 @@ export async function mountHtml(container, file, ctx) {
     return invoke("open_html_session", { root: ctx.root })
   }
 
+  async function ensureSource() {
+    if (source === null) source = await readTextFile(file.path)
+    return source
+  }
+
   function browserDocument() {
-    let html = source
+    let html = source ?? ""
     if (file.path.startsWith("/__demo__/")) {
       const relative = relativeTo("/__demo__", file.path)
       const directory = dirname(relative)
@@ -294,7 +342,14 @@ export async function mountHtml(container, file, ctx) {
     renderedHost.append(notice, wrap)
     wrap.append(iframe, loading)
 
-    iframe.addEventListener("load", hideLoading, { once: true })
+    iframe.addEventListener(
+      "load",
+      () => {
+        hideLoading()
+        postPins()
+      },
+      { once: true },
+    )
     loadTimer = window.setTimeout(hideLoading, 5000)
 
     if (inTauri) {
@@ -310,8 +365,36 @@ export async function mountHtml(container, file, ctx) {
         showRenderError(error)
       }
     } else {
+      try {
+        await ensureSource()
+      } catch (error) {
+        if (destroyed) return
+        showRenderError(error)
+        return
+      }
+      if (destroyed) return
       iframe.srcdoc = browserDocument()
     }
+  }
+
+  function sourceError(error) {
+    const card = create("div", { class: "html-error" })
+    card.append(
+      create("span", { class: "viewer-error-icon" }, icon("alert")),
+      create("h2", { text: "Source view unavailable" }),
+      create("p", { text: error?.message || "This page's source could not be read." }),
+    )
+    if (!ctx.isDemo) {
+      card.append(
+        create(
+          "button",
+          { class: "button", type: "button", onclick: () => ctx.openExternally(file.path) },
+          icon("external"),
+          "Open in default app",
+        ),
+      )
+    }
+    return card
   }
 
   async function renderSource() {
@@ -319,23 +402,30 @@ export async function mountHtml(container, file, ctx) {
     clearRendered()
     sourceHost.hidden = false
     sourceHost.replaceChildren()
+
+    let text
+    try {
+      text = await ensureSource()
+    } catch (error) {
+      if (destroyed) return
+      sourceHost.append(sourceError(error))
+      return
+    }
+    if (destroyed || mode !== "source") return
+
     const host = create("div", { class: "html-source-inner" })
     sourceHost.append(host)
     sourceView = await mountText(
       host,
       { ...file, kind: "code" },
       { ...ctx, headerActions: null },
-      { text: source, wrap: false, showWrap: false },
+      { text, wrap: false, showWrap: false },
     )
   }
 
   async function reload() {
-    try {
-      source = await readTextFile(file.path)
-    } catch (error) {
-      ctx.toast(error?.message || "Could not reload the page.", "error")
-      return
-    }
+    // Drop the cached text so both modes read the file again on demand.
+    source = null
     if (mode === "rendered") await renderRendered()
     else await renderSource()
   }
@@ -355,12 +445,29 @@ export async function mountHtml(container, file, ctx) {
       if (mode === "source") return sourceView?.getSelection?.() ?? null
       return latestSelection
     },
+    setPins(next = ctx.pins) {
+      if (mode === "source") sourceView?.setPins?.(next)
+      else postPins()
+    },
+    focusPin(pin) {
+      if (mode === "source") return sourceView?.focusPin?.(pin) ?? false
+      if (!frame || !session) return false
+      try {
+        frame.contentWindow.postMessage(
+          { type: "sidequest:focus-pin", token: session.session, id: pin.id },
+          "*",
+        )
+        return true
+      } catch {
+        return false
+      }
+    },
     async getDocumentText() {
-      if (mode === "source" || !frame || !session) return source
+      if (mode === "source" || !frame || !session) return source ?? ""
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           pendingText = null
-          resolve(source)
+          resolve(source ?? "")
         }, 2000)
         pendingText = { resolve, timer }
         try {
@@ -371,7 +478,7 @@ export async function mountHtml(container, file, ctx) {
         } catch {
           clearTimeout(timer)
           pendingText = null
-          resolve(source)
+          resolve(source ?? "")
         }
       })
     },
